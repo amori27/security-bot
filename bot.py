@@ -30,10 +30,8 @@ from pydub import AudioSegment
 from pydub.playback import play
 
 # ========================= Configuration =========================
-TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
-if not TELEGRAM_TOKEN:
-    raise SystemExit("❌ Error: TELEGRAM_TOKEN environment variable is required.")
-TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "934464446")
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 RECORDINGS_DIR = "recordings"
 LOG_FILE = "security_log.txt"
 
@@ -60,23 +58,12 @@ URL_REGEX = re.compile(
     re.IGNORECASE,
 )
 
-if shutil.which("ffmpeg") is None:
-    raise SystemExit("❌ Error: 'ffmpeg' not found in system PATH.")
-
-os.makedirs(RECORDINGS_DIR, exist_ok=True)
-logging.basicConfig(
-    filename=LOG_FILE,
-    level=logging.INFO,
-    format="[%(asctime)s] %(levelname)s: %(message)s",
-)
 logger = logging.getLogger(__name__)
 
-cap = cv2.VideoCapture(0)
-if not cap.isOpened():
-    raise SystemExit("❌ Error: Unable to open webcam.")
-
-FRAME_WIDTH = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-FRAME_HEIGHT = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+# Set by setup() once the camera is opened.
+cap: Any = None
+FRAME_WIDTH = 640
+FRAME_HEIGHT = 480
 FRAME_SIZE = (FRAME_WIDTH, FRAME_HEIGHT)
 
 backSub = cv2.createBackgroundSubtractorKNN(dist2Threshold=1000, detectShadows=True)
@@ -84,19 +71,13 @@ heatmap: Any = np.zeros((FRAME_HEIGHT, FRAME_WIDTH), dtype=np.float32)
 
 lock = threading.Lock()
 is_recording = False
-manual_recording = False
-manual_audio_active = False
 last_motion_time = None
 motion_count = 0
 motion_start_time = None
 auto_video_path = ""
 auto_audio_path = ""
-manual_video_path = ""
-manual_audio_path = ""
 video_recorder: Optional["VideoRecorder"] = None
 audio_recorder: Optional["AudioRecorder"] = None
-manual_video_rec: Optional["VideoRecorder"] = None
-manual_audio_rec: Optional["AudioRecorder"] = None
 
 
 def send_telegram_message(text: str, parse_mode: str | None = None) -> None:
@@ -115,7 +96,7 @@ def send_telegram_file(path: str) -> None:
         return
     size_mb = os.path.getsize(path) / (1024 * 1024)
     if size_mb > 49:
-        send_telegram_message(f"⚠️ File too large ({size_mb:.1f}MB)")
+        send_telegram_message(f"File too large ({size_mb:.1f}MB)")
         return
     try:
         with open(path, "rb") as f:
@@ -135,7 +116,7 @@ def send_telegram_file_threaded(path: str) -> None:
 
 
 def cleanup_old_files() -> None:
-    now_dt = datetime.datetime.now()  # noqa: DTZ005
+    now_dt = datetime.datetime.now()
     cutoff = now_dt - datetime.timedelta(days=FILE_RETENTION_DAYS)
     for folder in os.listdir(RECORDINGS_DIR):
         path = os.path.join(RECORDINGS_DIR, folder)
@@ -150,7 +131,7 @@ def cleanup_old_files() -> None:
 
 
 def make_paths(prefix: str = "sec") -> tuple[str, str, str]:
-    now = datetime.datetime.now()  # noqa: DTZ005
+    now = datetime.datetime.now()
     ts = now.strftime("%Y%m%d_%H%M%S")
     folder = os.path.join(RECORDINGS_DIR, now.date().isoformat())
     os.makedirs(folder, exist_ok=True)
@@ -165,7 +146,7 @@ def capture_photo(frame: np.ndarray | None = None) -> None:
     folder, _, _ = make_paths("photo")
     path = os.path.join(
         folder,
-        f"alert_{datetime.datetime.now().strftime('%H%M%S')}.jpg",  # noqa: DTZ005
+        f"alert_{datetime.datetime.now().strftime('%H%M%S')}.jpg",
     )
     if frame is None:
         with lock:
@@ -248,10 +229,10 @@ def play_stream_in_vlc(url: str) -> None:
 
             logger.info(f"Playing stream: {url}")
             subprocess.run(cmd, capture_output=True, check=False)
-            send_telegram_message("⏹️ Stream playback finished or stopped.")
+            send_telegram_message("Stream playback finished or stopped.")
         except Exception as e:  # noqa: BLE001
             logger.error(f"Stream play error: {e}")
-            send_telegram_message(f"❌ Playback failed: {e!s}")
+            send_telegram_message(f"Playback failed: {e!s}")
 
     threading.Thread(target=_play, daemon=True).start()
 
@@ -375,7 +356,7 @@ def automatic_motion_loop() -> None:
                     2,
                 )
 
-        ts_text = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")  # noqa: DTZ005
+        ts_text = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         cv2.putText(
             display_frame,
             ts_text,
@@ -386,7 +367,7 @@ def automatic_motion_loop() -> None:
             2,
         )
 
-        now = datetime.datetime.now()  # noqa: DTZ005
+        now = datetime.datetime.now()
         if motion_detected:
             if motion_start_time is None:
                 motion_start_time = now
@@ -401,7 +382,7 @@ def automatic_motion_loop() -> None:
                     is_recording = True
 
                     send_telegram_message(
-                        f"🚨 *SECURITY ALERT #{motion_count}*\n"
+                        f"*SECURITY ALERT #{motion_count}*\n"
                         f"Active Zones: {active_boxes}\n"
                         f"Time: {now:%H:%M:%S}",
                         parse_mode="Markdown",
@@ -450,31 +431,31 @@ def handle_command(cmd: str) -> str:
     cmd = cmd.strip()
     if is_valid_stream_url(cmd):
         play_stream_in_vlc(cmd)
-        return f"▶️ *Starting Stream...*\n`{cmd[:50]}...`"
+        return f"*Starting stream*\n`{cmd[:50]}...`"
 
     if cmd in ["/start", "/help"]:
         return (
-            "🛡️ *Security Bot v2.0*\n\n"
+            "*Security Bot*\n\n"
             "/status - System Status\n"
             "/photo - Snap Alert Photo\n"
             "/live - 5s Live GIF\n"
             "/say <txt> - Audio Warning\n"
-            "/cleanup - Purge Old Logs\n\n"
+            "/cleanup - Delete recordings older than the retention period\n\n"
             "*Direct Play:* Send any RTSP/HTTP link to play it locally."
         )
     elif cmd == "/status":
         return (
-            f"🛡️ *Security Status*\n"
+            f"*Security Status*\n"
             f"Alerts: `{motion_count}`\n"
             f"Auto-Rec: `{'ACTIVE' if is_recording else 'STANDBY'}`\n"
             f"Retention: `{FILE_RETENTION_DAYS} Days`"
         )
     elif cmd == "/photo":
         threading.Thread(target=capture_photo, daemon=True).start()
-        return "📸 Capturing security snapshot..."
+        return "Capturing security snapshot..."
     elif cmd.startswith("/say "):
         speak_text(cmd[5:].strip())
-        return "🔊 Broadcasting audio warning..."
+        return "Broadcasting audio warning..."
     elif cmd == "/live":
 
         def _gif() -> None:
@@ -492,11 +473,11 @@ def handle_command(cmd: str) -> str:
                 send_telegram_file_threaded(gif_path)
 
         threading.Thread(target=_gif, daemon=True).start()
-        return "🎞️ Generating tactical GIF..."
+        return "Recording live GIF..."
     elif cmd == "/cleanup":
         cleanup_old_files()
-        return "🧹 Archives purged."
-    return "❓ Unknown command. Use /help"
+        return "Old recordings removed."
+    return "Unknown command. Use /help"
 
 
 def telegram_listener() -> None:
@@ -525,10 +506,40 @@ def telegram_listener() -> None:
             time.sleep(5)
 
 
+def setup(camera_source: int | str = 0) -> None:
+    """Validate configuration and open the camera."""
+    global cap, FRAME_WIDTH, FRAME_HEIGHT, FRAME_SIZE, heatmap
+
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        raise SystemExit(
+            "TELEGRAM_TOKEN and TELEGRAM_CHAT_ID environment variables are required."
+        )
+    if shutil.which("ffmpeg") is None:
+        raise SystemExit("'ffmpeg' was not found in PATH.")
+
+    os.makedirs(RECORDINGS_DIR, exist_ok=True)
+    logging.basicConfig(
+        filename=LOG_FILE,
+        level=logging.INFO,
+        format="[%(asctime)s] %(levelname)s: %(message)s",
+    )
+
+    cap = cv2.VideoCapture(camera_source)
+    if not cap.isOpened():
+        raise SystemExit(f"Unable to open camera: {camera_source}")
+
+    FRAME_WIDTH = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    FRAME_HEIGHT = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    FRAME_SIZE = (FRAME_WIDTH, FRAME_HEIGHT)
+    heatmap = np.zeros((FRAME_HEIGHT, FRAME_WIDTH), dtype=np.float32)
+
+
 def main() -> None:
+    source = os.environ.get("CAMERA_SOURCE", "0")
+    setup(int(source) if source.isdigit() else source)
     logger.info("Security System Initializing...")
     send_telegram_message(
-        "🛡️ *Security System Online*\nMonitoring Active.", parse_mode="Markdown"
+        "*Security System Online*\nMonitoring Active.", parse_mode="Markdown"
     )
     threading.Thread(target=automatic_motion_loop, daemon=True).start()
     threading.Thread(target=telegram_listener, daemon=True).start()
