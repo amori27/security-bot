@@ -5,8 +5,9 @@ Motion detection surveillance system with Telegram alerts, video/audio recording
 ## Quick Start
 
 ```bash
-export TELEGRAM_TOKEN="your_bot_token"
-export TELEGRAM_CHAT_ID="your_chat_id"
+export TELEGRAM_TOKEN="<bot token from @BotFather>"
+export TELEGRAM_CHAT_ID="<your chat id>"
+export CAMERA_SOURCE=0        # optional: webcam index or RTSP URL
 python bot.py
 ```
 
@@ -15,7 +16,7 @@ python bot.py
 - `/status` — System status
 - `/photo` — Capture and send current frame
 - `/live` — 5-second live loop GIF
-- `/cleanup` — Remove all recorded files
+- `/cleanup` — Delete recordings older than 7 days
 - `/say <text>` — Text-to-speech alert
 
 ## How It Works
@@ -27,8 +28,18 @@ python bot.py
 
 ## Requirements
 
-- Python 3.8+, ffmpeg, webcam or RTSP camera
+- Python 3.10+, ffmpeg, webcam or RTSP camera
+- Optional: `pyaudio` for audio recording
 - Telegram Bot Token and Chat ID
+
+## Tests
+
+```bash
+pip install -r requirements.txt pytest
+pytest tests/ -q
+```
+
+The tests do not need a camera or Telegram credentials.
 
 ## License
 
